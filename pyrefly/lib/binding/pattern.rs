@@ -264,7 +264,7 @@ impl<'a> BindingsBuilder<'a> {
         &mut self,
         match_subject: &MatchSubject,
         subject_idx: Idx<Key>,
-        range: TextRange,
+        location: NarrowUseLocation,
     ) {
         if let MatchSubject::Tuple {
             elements: subjects, ..
@@ -282,10 +282,10 @@ impl<'a> BindingsBuilder<'a> {
                         None,
                         AtomicNarrowOp::MatchSubjectElement(subject_idx, index),
                     );
-                    ops.and_for_subject(subject, op.for_subject(subject), range);
+                    ops.and_for_subject(subject, op.for_subject(subject), location.range());
                 }
             }
-            self.bind_narrow_ops(&ops, NarrowUseLocation::Span(range));
+            self.bind_narrow_ops(&ops, location);
         }
     }
 
@@ -427,7 +427,11 @@ impl<'a> BindingsBuilder<'a> {
                     .subject_narrow_op(NarrowOp::Atomic(None, AtomicNarrowOp::Is(value)), p.range())
             }
             Pattern::MatchAs(p) => {
-                self.narrow_tuple_match_subject(&match_subject, subject_idx, p.range());
+                self.narrow_tuple_match_subject(
+                    &match_subject,
+                    subject_idx,
+                    NarrowUseLocation::Span(p.range()),
+                );
                 // An alias needs its own narrows. Tuple elements also retain their original subjects.
                 let original_subject = match_subject.clone();
                 let alias_name = p
@@ -627,7 +631,11 @@ impl<'a> BindingsBuilder<'a> {
                         NarrowUseLocation::Span(x.range()),
                     ),
                 );
-                self.narrow_tuple_match_subject(&match_subject, subject_idx, x.range());
+                self.narrow_tuple_match_subject(
+                    &match_subject,
+                    subject_idx,
+                    NarrowUseLocation::Span(x.range()),
+                );
                 if let Some(subject) = match_subject.as_single() {
                     // Add the combined narrow op to the returned narrow_ops for
                     // scope-level narrowing propagation across cases.
@@ -1419,6 +1427,28 @@ impl<'a> BindingsBuilder<'a> {
                 mem::take(&mut latest_false_path),
                 NarrowUseLocation::End(x.range),
             );
+            // A tuple subject's element names take their narrows from the narrowed subject, as
+            // each case projects it onto them (see `narrow_tuple_match_subject`). The path past
+            // the statement, on which no case matched, projects the subject narrowed by the
+            // negations of all the cases, so after `match x, y: case None, _: return`, `x` is
+            // not `None`.
+            if matches!(match_subject, MatchSubject::Tuple { .. })
+                && let Some((op, range)) = &negated_prev_subject
+            {
+                let fall_through_idx = self.insert_binding(
+                    Key::PatternNarrow(x.range),
+                    Binding::Narrow(
+                        subject_idx,
+                        Box::new(op.clone()),
+                        NarrowUseLocation::End(*range),
+                    ),
+                );
+                self.narrow_tuple_match_subject(
+                    &match_subject,
+                    fall_through_idx,
+                    NarrowUseLocation::End(x.range),
+                );
+            }
             let narrow_entries = if match_subject.has_local_subject()
                 && let Some((op, range)) = &negated_prev_subject
             {

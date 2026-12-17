@@ -3390,3 +3390,68 @@ def failed_class_pattern(flag: bool) -> int:  # E: missing an explicit `return`
             return 1
 "#,
 );
+
+// https://github.com/pyrefly-org/pyrefly/issues/5991
+// The path past a non-exhaustive `match` on a tuple subject narrows the subject's element names
+// by the negations of the cases, as the cases after the first already did.
+testcase!(
+    test_match_tuple_subject_fall_through_narrows_elements,
+    r#"
+from typing import assert_type
+
+def issue_example(x: int | None) -> int:
+    match x, None:
+        case None, _:
+            return 0
+    return x + 1
+
+def two_elements(x: int | None, y: int | str) -> None:
+    match x, y:
+        case None, _:
+            return
+    assert_type(x, int)
+    assert_type(y, int | str)
+
+def several_cases(x: int | None, y: int | str) -> None:
+    match x, y:
+        case None, _:
+            return
+        case _, str():
+            return
+    assert_type(x, int)
+    assert_type(y, int)
+
+def refutable_sibling(x: int | None, y: int | str) -> None:
+    match x, y:
+        case None, str():
+            return
+    assert_type(x, int | None)
+    assert_type(y, int | str)
+
+def guarded(x: int | None, flag: bool) -> None:
+    match x, None:
+        case None, _ if flag:
+            return
+    assert_type(x, int | None)
+
+def body_falls_through(x: int | None) -> None:
+    match x, None:
+        case None, _:
+            pass
+    assert_type(x, int | None)
+
+def body_rebinds(x: int | None) -> None:
+    match x, None:
+        case None, _:
+            x = 1
+    assert_type(x, int)
+
+def with_wildcard_case(x: int | None) -> None:
+    match x, None:
+        case None, _:
+            return
+        case _:
+            pass
+    assert_type(x, int)
+"#,
+);
